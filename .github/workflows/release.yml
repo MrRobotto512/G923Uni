@@ -1,0 +1,41 @@
+name: release
+
+# Run from the Actions tab: Actions > release > Run workflow.
+# Builds g923uni.exe, tags v<version from Cargo.toml> and publishes a GitHub release.
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark as pre-release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - run: cargo build --release
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          asset="g923uni-$tag-windows-x64.exe"
+          cp target/release/g923uni.exe "$asset"
+          notes=".github/release-notes-$tag.md"
+          [ -f "$notes" ] || notes=/dev/null
+          pre=""
+          if [ "${{ inputs.prerelease }}" = "true" ]; then pre="--prerelease"; fi
+          gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title "G923Uni $tag" --notes-file "$notes" $pre
