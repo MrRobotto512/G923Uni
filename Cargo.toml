@@ -1,0 +1,17 @@
+[package]
+name = "g923uni"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ctrlc = "3.5.4"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+
+[target.'cfg(windows)'.dependencies]
+vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_Media", "Win32_Graphics_Gdi"] }
+
+[profile.release]
+lto = true
+strip = true
