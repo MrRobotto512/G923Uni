@@ -8,6 +8,7 @@
 
 mod bridge;
 mod config;
+mod ffbtap;
 mod gui;
 mod mapping;
 mod trueforce;

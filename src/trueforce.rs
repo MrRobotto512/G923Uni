@@ -78,13 +78,17 @@ pub fn to_u16(v: f32) -> u16 {
     (CENTER as f32 + v * 32767.0).round().clamp(0.0, 65535.0) as u16
 }
 
-/// Torque target from the wheel position (-1 left .. 1 right) and its velocity
-/// (full travels per second). A spring pulls back to center and a damper resists
-/// speed. `reverse` flips the sign in case a wheel reads the other way.
-pub fn force(pos: f32, vel: f32, spring: f32, damper: f32, gain: f32, reverse: bool) -> f32 {
-    let f = -(spring * pos * 2.5) - damper * vel * 0.15;
+/// G923Uni's own torque from the wheel position (-1 left .. 1 right) and its
+/// velocity (full travels per second). Positive pulls toward the left (the sign
+/// Trueforce For All measured on hardware), so a spring is +pos and a damper +vel.
+pub fn force(pos: f32, vel: f32, spring: f32, damper: f32) -> f32 {
+    (spring * pos * 2.5 + damper * vel * 0.15).clamp(-1.0, 1.0)
+}
+
+/// Final torque target: overall gain, optional reversal, offset binary.
+pub fn torque(f: f32, gain: f32, reverse: bool) -> u16 {
     let f = (f * gain).clamp(-1.0, 1.0);
-    if reverse { -f } else { f }
+    to_u16(if reverse { -f } else { f })
 }
 
 /// Turns game audio (any sample rate, mono) into 4 kHz haptic samples: low-pass
@@ -158,6 +162,9 @@ pub struct Params {
     pub gain: f32,
     pub reverse: bool,
     pub range_deg: f32,
+    /// Rebuild the game's own force feedback from USB capture when available.
+    pub passthrough: bool,
+    pub game_gains: crate::ffbtap::Gains,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,6 +205,8 @@ mod win {
         /// Wheel X axis (-32767..32767) and rumble (large << 8 | small), fed by the bridge.
         pub pos: Arc<AtomicI32>,
         pub rumble: Arc<AtomicU32>,
+        /// Captured game force feedback (USBPcap), when pass-through is running.
+        pub game: Arc<Mutex<Option<Arc<Mutex<crate::ffbtap::FfbState>>>>>,
     }
 
     impl TrueForce {
@@ -209,15 +218,16 @@ mod win {
                 params: Arc::new(Mutex::new(params)),
                 pos: Arc::new(AtomicI32::new(0)),
                 rumble: Arc::new(AtomicU32::new(0)),
+                game: Arc::new(Mutex::new(None)),
             };
-            let (stop, state, params, pos, rumble) =
-                (tf.stop.clone(), tf.state.clone(), tf.params.clone(), tf.pos.clone(), tf.rumble.clone());
+            let (stop, state, params, pos, rumble, game) =
+                (tf.stop.clone(), tf.state.clone(), tf.params.clone(), tf.pos.clone(), tf.rumble.clone(), tf.game.clone());
             let handle = std::thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
                     if ghub_running() {
                         *state.lock().unwrap() = TfState::GHubRunning;
                     } else {
-                        match run_session(&stop, &state, &params, &pos, &rumble) {
+                        match run_session(&stop, &state, &params, &pos, &rumble, &game) {
                             Ok(()) => break,
                             Err(e) => *state.lock().unwrap() = e,
                         }
@@ -340,6 +350,7 @@ mod win {
         params: &Mutex<Params>,
         pos: &AtomicI32,
         rumble: &AtomicU32,
+        game: &Mutex<Option<Arc<Mutex<crate::ffbtap::FfbState>>>>,
     ) -> Result<(), TfState> {
         let dev = open_interface()?;
         *state.lock().unwrap() = TfState::Starting;
@@ -384,7 +395,13 @@ mod win {
             let x = pos.load(Ordering::Relaxed) as f32 / 32767.0;
             let vel = ((x - last_pos) / dt).clamp(-20.0, 20.0);
             last_pos = x;
-            let cur = to_u16(force(x, vel, p.spring, p.damper, p.gain, p.reverse));
+            // The game's own force when we can see it on the bus, otherwise ours.
+            let from_game = if p.passthrough {
+                game.lock().unwrap().as_ref().and_then(|g| g.lock().unwrap().evaluate(x, vel, &p.game_gains))
+            } else {
+                None
+            };
+            let cur = torque(from_game.unwrap_or_else(|| force(x, vel, p.spring, p.damper)), p.gain, p.reverse);
 
             // How many 4 kHz samples are due by the clock.
             let due = (t0.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as u64;
@@ -465,8 +482,10 @@ mod tests {
 
     #[test]
     fn spring_pulls_to_center() {
-        assert!(force(0.5, 0.0, 0.5, 0.0, 1.0, false) < 0.0); // turned right -> push left
-        assert!(force(-0.5, 0.0, 0.5, 0.0, 1.0, false) > 0.0);
+        assert!(force(0.5, 0.0, 0.5, 0.0) > 0.0); // turned right -> pull left (positive)
+        assert!(force(-0.5, 0.0, 0.5, 0.0) < 0.0);
+        assert!(torque(0.5, 1.0, false) > CENTER);
+        assert!(torque(0.5, 1.0, true) < CENTER);
         assert_eq!(to_u16(0.0), CENTER);
         assert_eq!(to_u16(-1.0), 1);
     }

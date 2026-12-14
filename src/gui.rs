@@ -2,7 +2,7 @@
 //! one primary action, the live view in the main area (with the input trace as
 //! its signature element), and settings in a side panel.
 
-use crate::bridge::{Bridge, Snapshot, Source, Status};
+use crate::bridge::{Bridge, Snapshot, Source, Status, TapView};
 use crate::config::{self, Config};
 use crate::mapping::{self, XButtons};
 use crate::trueforce::TfState;
@@ -290,6 +290,20 @@ fn tf_line(tf: &TfState, enabled: bool) -> (String, Color32) {
     }
 }
 
+fn tap_line(tap: &TapView, enabled: bool) -> (String, Color32) {
+    match tap {
+        _ if !enabled => ("Off. Games' own force feedback is replaced by the spring and damper above.".into(), TEXT_2),
+        TapView::Off => ("Starts with TrueForce.".into(), TEXT_2),
+        TapView::NotInstalled => ("USBPcap is not installed.".into(), ACCENT),
+        TapView::NeedsAdmin => ("Needs administrator rights to read the USB bus.".into(), ACCENT),
+        TapView::Searching => ("Looking for the wheel on the USB bus...".into(), ACCENT),
+        TapView::NotFound => ("USBPcap can't see the wheel. Retrying.".into(), ACCENT),
+        TapView::Capturing { game_ffb: true } => ("Game force feedback is coming through.".into(), THROTTLE),
+        TapView::Capturing { game_ffb: false } => ("Listening. No game force yet (using the spring and damper above).".into(), TEXT_2),
+        TapView::Failed(e) => (format!("Stopped: {e}. Retrying."), BRAKE),
+    }
+}
+
 fn status_line(st: &Status, source: Source) -> (Color32, String) {
     let demo = if source == Source::Demo { " (demo input)" } else { "" };
     match st {
@@ -466,6 +480,10 @@ impl App {
                 }
                 ui.label(RichText::new(line).color(color));
             });
+            if self.cfg.trueforce.passthrough {
+                let (l2, c2) = tap_line(&snap.tap, true);
+                ui.label(RichText::new(l2).color(c2).small());
+            }
         }
         let (l, s) = snap.rumble;
         if l > 0 || s > 0 {
@@ -823,8 +841,42 @@ impl App {
             setting(ui, "Wheel rotation", "Sent to the wheel when TrueForce starts. The G923 turns up to 900 degrees.", |ui| {
                 ui.add(egui::Slider::new(&mut t.range_deg, 180.0..=900.0).suffix("°").fixed_decimals(0))
             });
-            setting(ui, "Reverse steering force", "Turn on if the spring pushes the wheel away from center while TrueForce runs.", |ui| {
+            setting(ui, "Reverse steering force", "Turn on if the wheel is pushed away from center while TrueForce runs.", |ui| {
                 ui.checkbox(&mut t.reverse_force, "Reversed")
+            });
+
+            ui.add_space(4.0);
+            ui.label(RichText::new("Game force feedback").color(TEXT));
+            ui.label(
+                RichText::new("Reads the force the game sends to the wheel off the USB bus (USBPcap) and keeps it in the TrueForce stream. Without it, games with their own force feedback go limp while TrueForce runs.")
+                    .color(TEXT_2)
+                    .small(),
+            );
+            ui.checkbox(&mut t.passthrough, "Keep the game's force feedback");
+            let (line, color) = tap_line(&snap.tap, t.passthrough);
+            ui.label(RichText::new(line).color(color).small());
+            match snap.tap {
+                TapView::NeedsAdmin if t.passthrough => {
+                    if ui.add(secondary_button("Restart as administrator")).clicked() {
+                        #[cfg(windows)]
+                        crate::ffbtap::restart_as_admin();
+                    }
+                }
+                TapView::NotInstalled if t.passthrough => {
+                    ui.hyperlink_to("Download USBPcap", "https://desowin.org/usbpcap/");
+                }
+                _ => {}
+            }
+            ui.add_space(10.0);
+            ui.add_enabled_ui(t.passthrough, |ui| {
+                setting(ui, "Game forces", "Road feel, kerbs and collisions the game sends as forces.", |ui| {
+                    ui.add(egui::Slider::new(&mut t.game_force, 0.0..=1.0).custom_formatter(pct))
+                });
+                setting(ui, "Game centering spring", "", |ui| {
+                    ui.add(egui::Slider::new(&mut t.game_spring, 0.0..=1.0).custom_formatter(pct))
+                });
+                setting(ui, "Game damper", "", |ui| ui.add(egui::Slider::new(&mut t.game_damper, 0.0..=1.0).custom_formatter(pct)));
+                setting(ui, "Game friction", "", |ui| ui.add(egui::Slider::new(&mut t.game_friction, 0.0..=1.0).custom_formatter(pct)));
             });
         });
     }
@@ -899,6 +951,8 @@ impl App {
 fn setting(ui: &mut Ui, name: &str, hint: &str, control: impl FnOnce(&mut Ui) -> egui::Response) {
     ui.label(RichText::new(name).color(TEXT));
     control(ui);
-    ui.label(RichText::new(hint).color(TEXT_2).small());
+    if !hint.is_empty() {
+        ui.label(RichText::new(hint).color(TEXT_2).small());
+    }
     ui.add_space(14.0);
 }

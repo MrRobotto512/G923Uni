@@ -34,11 +34,26 @@ pub struct Snapshot {
     /// Large and small motor values the game is sending (0..255).
     pub rumble: (u8, u8),
     pub tf: crate::trueforce::TfState,
+    pub tap: TapView,
+}
+
+/// Platform-independent view of the USBPcap pass-through state, for the UI.
+#[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum TapView {
+    #[default]
+    Off,
+    NotInstalled,
+    NeedsAdmin,
+    Searching,
+    NotFound,
+    Capturing { game_ffb: bool },
+    Failed(String),
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { status: Status::Stopped, wheel: None, pad: Pad::default(), rumble: (0, 0), tf: crate::trueforce::TfState::Off }
+        Snapshot { status: Status::Stopped, wheel: None, pad: Pad::default(), rumble: (0, 0), tf: crate::trueforce::TfState::Off, tap: TapView::Off }
     }
 }
 
@@ -105,6 +120,7 @@ impl Bridge {
             s.pad = Pad::default();
             s.rumble = (0, 0);
             s.tf = crate::trueforce::TfState::Off;
+            s.tap = TapView::Off;
         }));
     }
 
@@ -164,7 +180,11 @@ fn run_demo(shared: &Shared) {
         let pad = mapper.as_ref().unwrap().map(&s);
         let rumble = if (t % 6.0) < 0.5 { (180, 40) } else { (0, 0) };
         publish(shared, Some(s), pad, rumble);
-        let tf_on = shared.cfg.lock().unwrap().trueforce.enabled;
+        let (tf_on, pt) = {
+            let c = shared.cfg.lock().unwrap();
+            (c.trueforce.enabled, c.trueforce.passthrough)
+        };
+        shared.snap.lock().unwrap().tap = if tf_on && pt { TapView::Capturing { game_ffb: (t % 12.0) > 3.0 } } else { TapView::Off };
         shared.snap.lock().unwrap().tf = if tf_on {
             crate::trueforce::TfState::Streaming { level: (0.35 + 0.3 * (t * 7.0).sin().abs()).min(1.0) }
         } else {
@@ -298,6 +318,7 @@ fn run_wheel(shared: &Shared) {
     let mut seen = shared.cfg_version.load(Ordering::SeqCst);
     let mut wheel: Option<Wheel> = None;
     let mut tf: Option<crate::trueforce::TrueForce> = None;
+    let mut tap: Option<crate::ffbtap::Tap> = None;
     let mut last_search = Instant::now() - Duration::from_secs(10);
 
     while !shared.stop.load(Ordering::SeqCst) {
@@ -321,6 +342,9 @@ fn run_wheel(shared: &Shared) {
             if !new.trueforce.enabled {
                 tf = None; // stops the stream and hands force back to the normal path
             }
+            if !new.trueforce.enabled || !new.trueforce.passthrough || new.trueforce.usbpcap_path != cfg.trueforce.usbpcap_path {
+                tap = None;
+            }
             mapper = Mapper::new(&new);
             cfg = new;
         }
@@ -329,6 +353,16 @@ fn run_wheel(shared: &Shared) {
             tf = Some(crate::trueforce::TrueForce::start(cfg.trueforce.params(&cfg.ffb)));
         } else if wheel.is_none() {
             tf = None;
+        }
+        // USB capture of the game's force feedback runs alongside the TrueForce stream.
+        if tf.is_some() && cfg.trueforce.passthrough && tap.is_none() {
+            let t = crate::ffbtap::Tap::start(cfg.trueforce.usbpcap_path.clone());
+            if let Some(s) = &tf {
+                *s.game.lock().unwrap() = Some(t.ffb.clone());
+            }
+            tap = Some(t);
+        } else if tf.is_none() {
+            tap = None;
         }
 
         if wheel.is_none() && last_search.elapsed() >= Duration::from_secs(2) {
@@ -361,7 +395,18 @@ fn run_wheel(shared: &Shared) {
                         }
                         None => crate::trueforce::TfState::Off,
                     };
-                    shared.snap.lock().unwrap().tf = tf_state;
+                    let tap_view = match tap.as_ref().map(|t| t.state()) {
+                        None | Some(crate::ffbtap::TapState::Off) => TapView::Off,
+                        Some(crate::ffbtap::TapState::NotInstalled) => TapView::NotInstalled,
+                        Some(crate::ffbtap::TapState::NeedsAdmin) => TapView::NeedsAdmin,
+                        Some(crate::ffbtap::TapState::Searching) => TapView::Searching,
+                        Some(crate::ffbtap::TapState::NotFound) => TapView::NotFound,
+                        Some(crate::ffbtap::TapState::Capturing { game_ffb, .. }) => TapView::Capturing { game_ffb },
+                        Some(crate::ffbtap::TapState::Failed(e)) => TapView::Failed(e),
+                    };
+                    let mut sn = shared.snap.lock().unwrap();
+                    sn.tf = tf_state;
+                    sn.tap = tap_view;
                 }
                 Err(_) => {
                     let _ = pad.update(&Default::default());
@@ -378,6 +423,7 @@ fn run_wheel(shared: &Shared) {
         }
     }
 
+    drop(tap);
     drop(tf); // ends the TrueForce stream first
     drop(wheel); // stops force feedback
     unsafe {

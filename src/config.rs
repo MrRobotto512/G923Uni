@@ -83,6 +83,16 @@ cutoff_hz = 250.0
 reverse_force = false
 # The wheel's rotation in degrees (the G923 supports up to 900).
 range_deg = 900.0
+# Keep the game's own force feedback by reading it off the USB bus with USBPcap
+# (https://desowin.org/usbpcap/). Needs USBPcap installed and G923Uni running as administrator.
+passthrough = true
+# Leave empty to look in Program Files.
+usbpcap_path = ""
+# Strength of the game's effects when rebuilt, 0.0 - 1.0 (1.0 = as the game sent them).
+game_force = 1.0
+game_spring = 1.0
+game_damper = 0.35
+game_friction = 0.5
 
 [updates]
 # Check GitHub for a new version when the app opens.
@@ -114,11 +124,48 @@ pub struct TrueForceCfg {
     pub cutoff_hz: f32,
     pub reverse_force: bool,
     pub range_deg: f32,
+    #[serde(default = "yes")]
+    pub passthrough: bool,
+    #[serde(default)]
+    pub usbpcap_path: String,
+    #[serde(default = "one")]
+    pub game_force: f32,
+    #[serde(default = "one")]
+    pub game_spring: f32,
+    #[serde(default = "damper_default")]
+    pub game_damper: f32,
+    #[serde(default = "friction_default")]
+    pub game_friction: f32,
+}
+
+fn yes() -> bool {
+    true
+}
+fn one() -> f32 {
+    1.0
+}
+fn damper_default() -> f32 {
+    0.35
+}
+fn friction_default() -> f32 {
+    0.5
 }
 
 impl Default for TrueForceCfg {
     fn default() -> Self {
-        TrueForceCfg { enabled: false, audio_gain: 0.5, cutoff_hz: 250.0, reverse_force: false, range_deg: 900.0 }
+        TrueForceCfg {
+            enabled: false,
+            audio_gain: 0.5,
+            cutoff_hz: 250.0,
+            reverse_force: false,
+            range_deg: 900.0,
+            passthrough: true,
+            usbpcap_path: String::new(),
+            game_force: 1.0,
+            game_spring: 1.0,
+            game_damper: 0.35,
+            game_friction: 0.5,
+        }
     }
 }
 
@@ -134,6 +181,13 @@ impl TrueForceCfg {
             gain: ffb.gain,
             reverse: self.reverse_force,
             range_deg: self.range_deg,
+            passthrough: self.passthrough,
+            game_gains: crate::ffbtap::Gains {
+                force: self.game_force,
+                spring: self.game_spring,
+                damper: self.game_damper,
+                friction: self.game_friction,
+            },
         }
     }
 }

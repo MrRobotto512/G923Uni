@@ -7,7 +7,7 @@ G923Uni runs in the background, reads the wheel and pedals, and presents them to
 wheel. Vibration the game sends to that controller is played back through the wheel as force
 feedback, alongside a light centering spring so the wheel never feels dead.
 
-> Status: v0.3, pre-release. It builds and its mapping and updater logic are unit-tested, but the
+> Status: v0.4, pre-release. It builds and its mapping and updater logic are unit-tested, but the
 > virtual-controller path has not yet been tested in a game with the real wheel.
 
 ## Requirements
@@ -54,7 +54,12 @@ TrueForce is the G923's high-rate haptic channel. G923Uni captures what the game
 - While TrueForce runs, the G923 follows the stream's torque value and ignores classic force
   feedback. G923Uni therefore puts its own spring and damper into the stream, and the game's
   controller vibration is mixed in as a haptic tone.
-- Not yet tested on a real wheel. If the spring pushes away from center, turn on
+- **Game force feedback pass-through:** games that drive the wheel themselves would go limp
+  under TrueForce, so G923Uni reads their force off the USB bus with
+  [USBPcap](https://desowin.org/usbpcap/), rebuilds the effects (forces, springs, dampers,
+  friction, auto-centering) and puts them in the stream. Needs USBPcap and administrator rights;
+  the Feedback tab offers a restart as administrator. Periodic effects are not rebuilt yet.
+- Not yet tested on a real wheel. If the wheel pushes away from center, turn on
   **Reverse steering force**.
 
 ## Default mapping (G923 PlayStation/PC version)
@@ -109,8 +114,9 @@ G923Uni is licensed under the GNU General Public License v2.0 only (see `COPYING
 - TrueForce protocol and the captured start-up sequence (`assets/tf_init.bin`) come from
   [logitech-trueforce-linux-driver](https://github.com/mescon/logitech-trueforce-linux-driver)
   (libtrueforce, LGPL-2.1-or-later). See `assets/TF_INIT_NOTICE.md`.
-- G923-specific TrueForce findings come from
-  [Trueforce For All](https://github.com/Mhytee/Trueforce-For-All) (GPL-2.0-only).
+- G923-specific TrueForce findings, the force-feedback decoding and the USBPcap capture approach
+  come from [Trueforce For All](https://github.com/Mhytee/Trueforce-For-All) (GPL-2.0-only).
+- [USBPcap](https://desowin.org/usbpcap/) is a separate install and is not bundled.
 - Fonts: Barlow and IBM Plex Mono, SIL Open Font License (`assets/fonts/`).
 
 TrueForce is a Logitech trademark. This project is not affiliated with Logitech.
