@@ -1,13 +1,13 @@
 # G923Uni
 
-Use a Logitech G923 in games that don't support it.
+Use a Logitech G923 in games that don't support it, and feel game audio through TrueForce.
 
 G923Uni runs in the background, reads the wheel and pedals, and presents them to Windows as a
 **virtual Xbox 360 controller**. Any game that works with an Xbox controller will then work with the
 wheel. Vibration the game sends to that controller is played back through the wheel as force
 feedback, alongside a light centering spring so the wheel never feels dead.
 
-> Status: v0.2, pre-release. It builds and its mapping and updater logic are unit-tested, but the
+> Status: v0.3, pre-release. It builds and its mapping and updater logic are unit-tested, but the
 > virtual-controller path has not yet been tested in a game with the real wheel.
 
 ## Requirements
@@ -43,6 +43,19 @@ publishes for the file, swapped in beside the running exe, and applied on restar
 
 `--list` is also useful for old games that match wheels by name (Race Driver: GRID, DiRT, etc.):
 it prints the exact product name the game sees.
+
+## TrueForce (beta)
+
+TrueForce is the G923's high-rate haptic channel. G923Uni captures what the game sounds like
+(Windows audio loopback), keeps the low end you can feel, and streams it to the wheel at 4 kHz.
+
+- Turn it on in **Feedback → TrueForce**. G HUB has to be closed, including its tray icon,
+  because only one program can stream to the wheel; G923Uni waits until it is.
+- While TrueForce runs, the G923 follows the stream's torque value and ignores classic force
+  feedback. G923Uni therefore puts its own spring and damper into the stream, and the game's
+  controller vibration is mixed in as a haptic tone.
+- Not yet tested on a real wheel. If the spring pushes away from center, turn on
+  **Reverse steering force**.
 
 ## Default mapping (G923 PlayStation/PC version)
 
@@ -89,11 +102,23 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 GitHub Actions builds `g923uni.exe` on every push to `main` (see the workflow's artifacts).
 
+## License and credits
+
+G923Uni is licensed under the GNU General Public License v2.0 only (see `COPYING`).
+
+- TrueForce protocol and the captured start-up sequence (`assets/tf_init.bin`) come from
+  [logitech-trueforce-linux-driver](https://github.com/mescon/logitech-trueforce-linux-driver)
+  (libtrueforce, LGPL-2.1-or-later). See `assets/TF_INIT_NOTICE.md`.
+- G923-specific TrueForce findings come from
+  [Trueforce For All](https://github.com/Mhytee/Trueforce-For-All) (GPL-2.0-only).
+- Fonts: Barlow and IBM Plex Mono, SIL Open Font License (`assets/fonts/`).
+
+TrueForce is a Logitech trademark. This project is not affiliated with Logitech.
+
 ## Design
 
 The window follows [DESIGN.md](DESIGN.md), written with the
-[Impeccable](https://github.com/pbakaus/impeccable) design rules. Fonts: Barlow and IBM Plex Mono
-(SIL Open Font License, see `assets/fonts/`).
+[Impeccable](https://github.com/pbakaus/impeccable) design rules.
 
 ## Roadmap
 

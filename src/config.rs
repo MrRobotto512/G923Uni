@@ -70,6 +70,20 @@ gain = 1.0
 # Update rate in Hz.
 rate_hz = 500
 
+[trueforce]
+# Beta. Plays game audio through the wheel's TrueForce channel. Requires G HUB to be closed.
+# While it runs, the G923 ignores games' own force feedback, so G923Uni supplies the
+# spring, damper and vibration from the [ffb] settings.
+enabled = false
+# How strongly game audio is felt, 0.0 - 1.0.
+audio_gain = 0.5
+# Highest audio frequency passed to the wheel, in Hz. Lower = more engine rumble, less hiss.
+cutoff_hz = 250.0
+# Flip the steering force if the spring pushes away from center instead of toward it.
+reverse_force = false
+# The wheel's rotation in degrees (the G923 supports up to 900).
+range_deg = 900.0
+
 [updates]
 # Check GitHub for a new version when the app opens.
 check_on_start = true
@@ -88,7 +102,40 @@ pub struct Config {
     pub ffb: Ffb,
     pub timing: Timing,
     #[serde(default)]
+    pub trueforce: TrueForceCfg,
+    #[serde(default)]
     pub updates: Updates,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct TrueForceCfg {
+    pub enabled: bool,
+    pub audio_gain: f32,
+    pub cutoff_hz: f32,
+    pub reverse_force: bool,
+    pub range_deg: f32,
+}
+
+impl Default for TrueForceCfg {
+    fn default() -> Self {
+        TrueForceCfg { enabled: false, audio_gain: 0.5, cutoff_hz: 250.0, reverse_force: false, range_deg: 900.0 }
+    }
+}
+
+impl TrueForceCfg {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn params(&self, ffb: &Ffb) -> crate::trueforce::Params {
+        crate::trueforce::Params {
+            audio_gain: self.audio_gain,
+            cutoff_hz: self.cutoff_hz,
+            spring: if ffb.enabled { ffb.spring } else { 0.0 },
+            damper: if ffb.enabled { ffb.damper } else { 0.0 },
+            rumble_gain: ffb.rumble_gain,
+            gain: ffb.gain,
+            reverse: self.reverse_force,
+            range_deg: self.range_deg,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]

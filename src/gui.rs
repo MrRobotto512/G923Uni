@@ -5,6 +5,7 @@
 use crate::bridge::{Bridge, Snapshot, Source, Status};
 use crate::config::{self, Config};
 use crate::mapping::{self, XButtons};
+use crate::trueforce::TfState;
 use crate::updater::{self, Updater};
 use crate::wheel::{AXIS_MAX, Axis};
 use eframe::egui::{
@@ -277,6 +278,18 @@ impl App {
     }
 }
 
+fn tf_line(tf: &TfState, enabled: bool) -> (String, Color32) {
+    match tf {
+        _ if !enabled => ("Off.".into(), TEXT_2),
+        TfState::Off => ("Starts when the wheel is connected and the bridge is running.".into(), TEXT_2),
+        TfState::Starting => ("Starting...".into(), ACCENT),
+        TfState::GHubRunning => ("Waiting: close G HUB, including its tray icon.".into(), ACCENT),
+        TfState::NoInterface => ("Waiting: the wheel's TrueForce interface was not found.".into(), ACCENT),
+        TfState::Streaming { .. } => ("Streaming to the wheel.".into(), THROTTLE),
+        TfState::Failed(e) => (format!("Stopped: {e}. Retrying."), BRAKE),
+    }
+}
+
 fn status_line(st: &Status, source: Source) -> (Color32, String) {
     let demo = if source == Source::Demo { " (demo input)" } else { "" };
     match st {
@@ -316,7 +329,10 @@ fn secondary_button(text: &str) -> egui::Button<'static> {
 impl App {
     fn main_area(&mut self, ui: &mut Ui, snap: &Snapshot) {
         match (&snap.status, &snap.wheel) {
-            (Status::Connected { .. }, Some(w)) => self.live(ui, snap, *w),
+            (Status::Connected { .. }, Some(w)) => {
+                let w = *w;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.live(ui, snap, w));
+            }
             (Status::Stopped, _) => self.empty_state(
                 ui,
                 "The bridge is off",
@@ -436,6 +452,21 @@ impl App {
             });
         }
         ui.add_space(10.0);
+        if self.cfg.trueforce.enabled {
+            ui.add_space(14.0);
+            section_title(ui, "TrueForce");
+            let (line, color) = tf_line(&snap.tf, true);
+            ui.horizontal(|ui| {
+                if let TfState::Streaming { level } = snap.tf {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(160.0, 10.0), Sense::hover());
+                    let p = ui.painter_at(rect);
+                    p.rect_filled(rect, CornerRadius::same(3), RAISED);
+                    let w = rect.width() * level.clamp(0.0, 1.0);
+                    p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(w, rect.height())), CornerRadius::same(3), ACCENT);
+                }
+                ui.label(RichText::new(line).color(color));
+            });
+        }
         let (l, s) = snap.rumble;
         if l > 0 || s > 0 {
             ui.label(RichText::new(format!("Game vibration: heavy {}%, light {}%", l as u32 * 100 / 255, s as u32 * 100 / 255)).color(TEXT_2));
@@ -619,7 +650,7 @@ impl App {
                 Tab::Steering => self.tab_steering(ui),
                 Tab::Pedals => self.tab_pedals(ui),
                 Tab::Buttons => self.tab_buttons(ui, snap),
-                Tab::Feedback => self.tab_feedback(ui),
+                Tab::Feedback => self.tab_feedback(ui, snap),
                 Tab::Device => self.tab_device(ui),
             });
 
@@ -744,23 +775,57 @@ impl App {
         });
     }
 
-    fn tab_feedback(&mut self, ui: &mut Ui) {
-        let f = &mut self.cfg.ffb;
-        setting(ui, "Force feedback", "Turning this off frees the wheel for games that drive it directly. Takes effect on reconnect.", |ui| {
-            ui.checkbox(&mut f.enabled, "On")
-        });
+    fn tab_feedback(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let pct = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0}%", v * 100.0);
-        setting(ui, "Centering spring", "Pulls the wheel back to center. Xbox games send no steering force, so this gives the wheel weight.", |ui| {
-            ui.add(egui::Slider::new(&mut f.spring, 0.0..=1.0).custom_formatter(pct))
+        {
+            let f = &mut self.cfg.ffb;
+            setting(ui, "Force feedback", "Turning this off frees the wheel for games that drive it directly. Takes effect on reconnect.", |ui| {
+                ui.checkbox(&mut f.enabled, "On")
+            });
+            setting(ui, "Centering spring", "Pulls the wheel back to center. Xbox games send no steering force, so this gives the wheel weight.", |ui| {
+                ui.add(egui::Slider::new(&mut f.spring, 0.0..=1.0).custom_formatter(pct))
+            });
+            setting(ui, "Damper", "Resistance to fast turning.", |ui| {
+                ui.add(egui::Slider::new(&mut f.damper, 0.0..=1.0).custom_formatter(pct))
+            });
+            setting(ui, "Game vibration", "How strongly controller rumble from the game is felt through the wheel.", |ui| {
+                ui.add(egui::Slider::new(&mut f.rumble_gain, 0.0..=1.0).custom_formatter(pct))
+            });
+            setting(ui, "Overall strength", "Scales every force above.", |ui| {
+                ui.add(egui::Slider::new(&mut f.gain, 0.0..=1.0).custom_formatter(pct))
+            });
+        }
+
+        ui.separator();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("TrueForce").color(TEXT));
+            ui.label(RichText::new("beta").color(ACCENT).small());
         });
-        setting(ui, "Damper", "Resistance to fast turning.", |ui| {
-            ui.add(egui::Slider::new(&mut f.damper, 0.0..=1.0).custom_formatter(pct))
-        });
-        setting(ui, "Game vibration", "How strongly controller rumble from the game is felt through the wheel.", |ui| {
-            ui.add(egui::Slider::new(&mut f.rumble_gain, 0.0..=1.0).custom_formatter(pct))
-        });
-        setting(ui, "Overall strength", "Scales every force above.", |ui| {
-            ui.add(egui::Slider::new(&mut f.gain, 0.0..=1.0).custom_formatter(pct))
+        ui.label(
+            RichText::new("Plays game audio (engine, kerbs, impacts) through the wheel. G HUB must be closed. While it runs, the G923 ignores the game's own force feedback and uses the spring, damper and vibration above.")
+                .color(TEXT_2)
+                .small(),
+        );
+        ui.add_space(4.0);
+        let t = &mut self.cfg.trueforce;
+        ui.checkbox(&mut t.enabled, "Play game audio through the wheel");
+        let (line, color) = tf_line(&snap.tf, t.enabled);
+        ui.label(RichText::new(line).color(color).small());
+        ui.add_space(10.0);
+        ui.add_enabled_ui(t.enabled, |ui| {
+            setting(ui, "Audio strength", "How strongly game sound is felt.", |ui| {
+                ui.add(egui::Slider::new(&mut t.audio_gain, 0.0..=1.0).custom_formatter(pct))
+            });
+            setting(ui, "Highest frequency", "Lower keeps engine rumble and cuts music and hiss.", |ui| {
+                ui.add(egui::Slider::new(&mut t.cutoff_hz, 60.0..=1000.0).suffix(" Hz").fixed_decimals(0))
+            });
+            setting(ui, "Wheel rotation", "Sent to the wheel when TrueForce starts. The G923 turns up to 900 degrees.", |ui| {
+                ui.add(egui::Slider::new(&mut t.range_deg, 180.0..=900.0).suffix("°").fixed_decimals(0))
+            });
+            setting(ui, "Reverse steering force", "Turn on if the spring pushes the wheel away from center while TrueForce runs.", |ui| {
+                ui.checkbox(&mut t.reverse_force, "Reversed")
+            });
         });
     }
 

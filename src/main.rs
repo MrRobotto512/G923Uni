@@ -10,6 +10,7 @@ mod bridge;
 mod config;
 mod gui;
 mod mapping;
+mod trueforce;
 mod updater;
 mod wheel;
 

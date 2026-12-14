@@ -33,11 +33,12 @@ pub struct Snapshot {
     pub pad: Pad,
     /// Large and small motor values the game is sending (0..255).
     pub rumble: (u8, u8),
+    pub tf: crate::trueforce::TfState,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { status: Status::Stopped, wheel: None, pad: Pad::default(), rumble: (0, 0) }
+        Snapshot { status: Status::Stopped, wheel: None, pad: Pad::default(), rumble: (0, 0), tf: crate::trueforce::TfState::Off }
     }
 }
 
@@ -103,6 +104,7 @@ impl Bridge {
             s.wheel = None;
             s.pad = Pad::default();
             s.rumble = (0, 0);
+            s.tf = crate::trueforce::TfState::Off;
         }));
     }
 
@@ -162,6 +164,12 @@ fn run_demo(shared: &Shared) {
         let pad = mapper.as_ref().unwrap().map(&s);
         let rumble = if (t % 6.0) < 0.5 { (180, 40) } else { (0, 0) };
         publish(shared, Some(s), pad, rumble);
+        let tf_on = shared.cfg.lock().unwrap().trueforce.enabled;
+        shared.snap.lock().unwrap().tf = if tf_on {
+            crate::trueforce::TfState::Streaming { level: (0.35 + 0.3 * (t * 7.0).sin().abs()).min(1.0) }
+        } else {
+            crate::trueforce::TfState::Off
+        };
         std::thread::sleep(Duration::from_millis(4));
     }
 }
@@ -289,6 +297,7 @@ fn run_wheel(shared: &Shared) {
     let mut mapper = Mapper::new(&cfg);
     let mut seen = shared.cfg_version.load(Ordering::SeqCst);
     let mut wheel: Option<Wheel> = None;
+    let mut tf: Option<crate::trueforce::TrueForce> = None;
     let mut last_search = Instant::now() - Duration::from_secs(10);
 
     while !shared.stop.load(Ordering::SeqCst) {
@@ -306,8 +315,20 @@ fn run_wheel(shared: &Shared) {
             } else if let Some(w) = wheel.as_mut() {
                 w.update_conditions(new.ffb.spring, new.ffb.damper, new.ffb.gain);
             }
+            if let Some(t) = &tf {
+                *t.params.lock().unwrap() = new.trueforce.params(&new.ffb);
+            }
+            if !new.trueforce.enabled {
+                tf = None; // stops the stream and hands force back to the normal path
+            }
             mapper = Mapper::new(&new);
             cfg = new;
+        }
+        // TrueForce runs only while the wheel is connected and it is switched on.
+        if cfg.trueforce.enabled && wheel.is_some() && tf.is_none() {
+            tf = Some(crate::trueforce::TrueForce::start(cfg.trueforce.params(&cfg.ffb)));
+        } else if wheel.is_none() {
+            tf = None;
         }
 
         if wheel.is_none() && last_search.elapsed() >= Duration::from_secs(2) {
@@ -332,6 +353,15 @@ fn run_wheel(shared: &Shared) {
                     let r = ((r >> 8) as u8, (r & 0xFF) as u8);
                     w.set_rumble(r.0, r.1, cfg.ffb.rumble_gain);
                     publish(shared, Some(state), out, r);
+                    let tf_state = match &tf {
+                        Some(t) => {
+                            t.pos.store(state.x, Ordering::Relaxed);
+                            t.rumble.store(((r.0 as u32) << 8) | r.1 as u32, Ordering::Relaxed);
+                            t.state()
+                        }
+                        None => crate::trueforce::TfState::Off,
+                    };
+                    shared.snap.lock().unwrap().tf = tf_state;
                 }
                 Err(_) => {
                     let _ = pad.update(&Default::default());
@@ -348,6 +378,7 @@ fn run_wheel(shared: &Shared) {
         }
     }
 
+    drop(tf); // ends the TrueForce stream first
     drop(wheel); // stops force feedback
     unsafe {
         timeEndPeriod(1);
