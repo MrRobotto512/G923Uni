@@ -7,8 +7,8 @@ G923Uni runs in the background, reads the wheel and pedals, and presents them to
 wheel. Vibration the game sends to that controller is played back through the wheel as force
 feedback, alongside a light centering spring so the wheel never feels dead.
 
-> Status: v0.1, first version. It builds and its mapping logic is unit-tested, but it has not
-> yet been tested against real hardware.
+> Status: v0.2, pre-release. It builds and its mapping and updater logic are unit-tested, but the
+> virtual-controller path has not yet been tested in a game with the real wheel.
 
 ## Requirements
 
@@ -19,14 +19,27 @@ feedback, alongside a light centering spring so the wheel never feels dead.
 
 ## Usage
 
+Open `g923uni.exe`. The window shows whether the wheel is connected, a live view of steering,
+pedals and buttons, and a trace of the last ten seconds of input. Settings are on the right and
+apply as you change them; Save keeps them. Then launch the game and choose its Xbox / gamepad
+controls.
+
+Don't run G923Uni with a game that already reads the wheel directly: the virtual Xbox controller
+becomes a second input and the two fight.
+
 ```
-g923uni            run the bridge (Ctrl+C to stop)
+g923uni            open the app
+g923uni --demo     open the app with simulated input (no wheel or driver needed)
+g923uni --run      run the bridge without a window (Ctrl+C to stop)
 g923uni --list     list game controllers with their exact DirectInput names
 g923uni --monitor  show live axes and the numbers of pressed buttons
 ```
 
-Start `g923uni.exe`, wait for `Connected: ...`, then launch the game and choose the Xbox / gamepad
-controls.
+## Updates
+
+The app checks GitHub Releases when it opens (turn this off on the App tab). When a newer version
+exists, the status bar offers it; the update is downloaded, checked against the SHA-256 GitHub
+publishes for the file, swapped in beside the running exe, and applied on restart.
 
 `--list` is also useful for old games that match wheels by name (Race Driver: GRID, DiRT, etc.):
 it prints the exact product name the game sees.
@@ -76,9 +89,15 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 GitHub Actions builds `g923uni.exe` on every push to `main` (see the workflow's artifacts).
 
+## Design
+
+The window follows [DESIGN.md](DESIGN.md), written with the
+[Impeccable](https://github.com/pbakaus/impeccable) design rules. Fonts: Barlow and IBM Plex Mono
+(SIL Open Font License, see `assets/fonts/`).
+
 ## Roadmap
 
 - Per-game profiles switched automatically when a game starts
 - Config writer for old Codemasters games (GRID, DiRT) that match wheels by name
-- Tray icon and settings window
+- Tray icon
 - Optional automatic HidHide setup

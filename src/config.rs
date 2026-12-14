@@ -1,7 +1,7 @@
 //! User configuration, stored as `g923uni.toml` next to the executable.
 //! A commented default file is written on first run.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -69,9 +69,15 @@ gain = 1.0
 [timing]
 # Update rate in Hz.
 rate_hz = 500
+
+[updates]
+# Check GitHub for a new version when the app opens.
+check_on_start = true
+# Also offer pre-release versions.
+include_prereleases = true
 "#;
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Config {
     pub device: Device,
     pub steering: Steering,
@@ -81,14 +87,28 @@ pub struct Config {
     pub dpad: Dpad,
     pub ffb: Ffb,
     pub timing: Timing,
+    #[serde(default)]
+    pub updates: Updates,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct Updates {
+    pub check_on_start: bool,
+    pub include_prereleases: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates { check_on_start: true, include_prereleases: true }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Device {
     pub name_contains: String,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Steering {
     pub deadzone: f32,
     pub linearity: f32,
@@ -96,7 +116,7 @@ pub struct Steering {
     pub invert: bool,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Pedals {
     pub throttle: String,
     pub brake: String,
@@ -106,12 +126,12 @@ pub struct Pedals {
     pub deadzone: f32,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Dpad {
     pub enabled: bool,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Ffb {
     pub enabled: bool,
     pub spring: f32,
@@ -120,7 +140,7 @@ pub struct Ffb {
     pub gain: f32,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Timing {
     pub rate_hz: u32,
 }
@@ -148,8 +168,20 @@ pub fn load() -> Result<(Config, PathBuf), String> {
     Ok((cfg, path))
 }
 
+/// Write the config back to disk (comments from the default file are not kept).
+pub fn save(cfg: &Config, path: &Path) -> Result<(), String> {
+    cfg.validate()?;
+    let body = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let text = format!("# G923Uni configuration (saved from the app)\n# Delete this file to get the commented defaults back.\n\n{body}");
+    std::fs::write(path, text).map_err(|e| format!("could not save {}: {e}", path.display()))
+}
+
+pub fn defaults() -> Config {
+    toml::from_str(DEFAULT_CONFIG).expect("default config parses")
+}
+
 impl Config {
-    fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         for axis in [&self.pedals.throttle, &self.pedals.brake, &self.pedals.clutch] {
             if crate::wheel::Axis::parse(axis).is_none() {
                 return Err(format!("unknown axis \"{axis}\" in [pedals]"));
@@ -177,5 +209,14 @@ mod tests {
         let cfg: super::Config = toml::from_str(super::DEFAULT_CONFIG).unwrap();
         cfg.validate().unwrap();
         assert_eq!(cfg.buttons["a"], vec![0]);
+    }
+
+    #[test]
+    fn save_roundtrip() {
+        let cfg = super::defaults();
+        let dir = std::env::temp_dir().join("g923uni_test.toml");
+        super::save(&cfg, &dir).unwrap();
+        let back: super::Config = toml::from_str(&std::fs::read_to_string(&dir).unwrap()).unwrap();
+        assert_eq!(back, cfg);
     }
 }

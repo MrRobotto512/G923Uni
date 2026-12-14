@@ -333,6 +333,32 @@ mod win {
             self.restart_effects();
         }
 
+        /// Change spring, damper and overall gain while running.
+        pub fn update_conditions(&mut self, spring: f32, damper: f32, gain: f32) {
+            let Some(fx) = self.ffb.as_mut() else { return };
+            unsafe {
+                let mut gp = prop_dword(pct(gain));
+                let _ = self.dev.SetProperty(&DIPROP_FFGAIN, &mut gp.diph);
+                for (slot, kind, v) in [(&mut fx.spring, &GUID_Spring, spring), (&mut fx.damper, &GUID_Damper, damper)] {
+                    match slot {
+                        Some(e) if v > 0.0 => set_condition(e, v),
+                        Some(e) => {
+                            let _ = e.Stop();
+                            let _ = e.Unload();
+                            *slot = None;
+                        }
+                        None if v > 0.0 => {
+                            *slot = create_condition(&self.dev, kind, v);
+                            if let Some(e) = slot {
+                                let _ = e.Start(1, 0);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+
         fn restart_effects(&mut self) {
             let Some(fx) = self.ffb.as_ref() else { return };
             unsafe {
@@ -440,6 +466,26 @@ mod win {
         e.lpvTypeSpecificParams = &mut cond as *mut _ as *mut c_void;
         let mut out = None;
         unsafe { dev.CreateEffect(kind, &mut e, &mut out, None).ok().and(out) }
+    }
+
+    unsafe fn set_condition(eff: &IDirectInputEffect, strength: f32) {
+        let c = pct(strength) as i32;
+        let mut cond = DICONDITION {
+            lOffset: 0,
+            lPositiveCoefficient: c,
+            lNegativeCoefficient: c,
+            dwPositiveSaturation: DI_FFNOMINALMAX,
+            dwNegativeSaturation: DI_FFNOMINALMAX,
+            lDeadBand: 0,
+        };
+        let mut axes = [0u32];
+        let mut dir = [0i32];
+        let mut e = effect_base(&mut axes, &mut dir);
+        e.cbTypeSpecificParams = size_of::<DICONDITION>() as u32;
+        e.lpvTypeSpecificParams = &mut cond as *mut _ as *mut c_void;
+        unsafe {
+            let _ = eff.SetParameters(&mut e, DIEP_TYPESPECIFICPARAMS);
+        }
     }
 
     unsafe fn create_rumble(dev: &IDirectInputDevice8W) -> Option<IDirectInputEffect> {
